@@ -1,0 +1,9 @@
+mode,comparison,mean_pp,sd_pp,s11,s22,s33
+sample,trace-direct minus repeat-direct,8.213333333333335,14.969747270189078,-8.12,21.28,11.48
+sample,trace-direct minus filler-direct,2.36,13.814079773911834,-11.08,1.64,16.52
+sample,trace-direct minus step-direct,4.279999999999999,8.052527553507657,-4.48,11.36,5.96
+sample,trace-output minus trace-direct,26.426666666666666,7.823076973501752,34.68,19.12,25.48
+compute,trace-direct minus repeat-direct,-0.17333333333333348,11.965037957872651,-8.0,13.6,-6.12
+compute,trace-direct minus filler-direct,-0.1466666666666668,14.133893070677072,-8.88,16.16,-7.72
+compute,trace-direct minus step-direct,-9.786666666666667,13.24455108085334,-12.04,4.44,-21.76
+compute,trace-output minus trace-direct,44.93333333333333,10.029184081137075,56.08,36.64,42.08

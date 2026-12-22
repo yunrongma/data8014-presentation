@@ -1,0 +1,20 @@
+test_frozen_reproducible_data_and_checksums (test_experiment.DataTests.test_frozen_reproducible_data_and_checksums) ... ok
+test_batched_generation_and_exact_metrics (test_experiment.DiagnosticTests.test_batched_generation_and_exact_metrics) ... ok
+test_noop_interventions_are_excluded (test_experiment.DiagnosticTests.test_noop_interventions_are_excluded) ... ok
+test_repair_recovery_on_paired_errors (test_experiment.DiagnosticTests.test_repair_recovery_on_paired_errors) ... ok
+test_state_following_and_recomputation_are_distinguished (test_experiment.DiagnosticTests.test_state_following_and_recomputation_are_distinguished) ... ok
+test_causal_and_padding_invariance (test_experiment.ModelTests.test_causal_and_padding_invariance) ... ok
+test_parameter_count_and_budget (test_experiment.ModelTests.test_parameter_count_and_budget) ... ok
+test_targets_masks_loss_and_backward (test_experiment.ModelTests.test_targets_masks_loss_and_backward) ... ok
+test_function_support_both_splits (test_experiment.SemanticsTests.test_function_support_both_splits) ... ok
+test_operations_and_noncommutativity (test_experiment.SemanticsTests.test_operations_and_noncommutativity) ... ok
+test_signature_against_execution_including_constant_maps (test_experiment.SemanticsTests.test_signature_against_execution_including_constant_maps) ... ok
+test_budget (test_mechanisms.MechanismTests.test_budget) ... ok
+test_independent_rows_and_weights (test_mechanisms.MechanismTests.test_independent_rows_and_weights) ... ok
+test_mask_keys (test_mechanisms.MechanismTests.test_mask_keys) ... ok
+test_position_and_grammar (test_mechanisms.MechanismTests.test_position_and_grammar) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 1.223s
+
+OK

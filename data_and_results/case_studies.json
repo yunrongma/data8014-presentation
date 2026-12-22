@@ -1,0 +1,125 @@
+{
+  "9e5780ec_combination_input": {
+    "id": "9e5780ecb3e689abb288f6f64d8cf1148bbe5af2967501e1f5f7516acfe29740",
+    "x": [
+      5,
+      2,
+      4,
+      4,
+      0,
+      0,
+      0,
+      2
+    ],
+    "program": [
+      "ROT",
+      "ROT",
+      "END",
+      "PAIR"
+    ],
+    "function": "31547620:01234567",
+    "unseen": true,
+    "stratum": "d4/ROT-END/unseen"
+  },
+  "e46f4d36_depth_input": {
+    "id": "e46f4d36402247379bdc6727fa13dc91f01fa7b4f69542b22c3072f97f11d691",
+    "x": [
+      2,
+      3,
+      4,
+      4,
+      4,
+      2,
+      2,
+      3
+    ],
+    "program": [
+      "PAIR",
+      "END",
+      "INC",
+      "INC",
+      "ROT"
+    ],
+    "function": "03254716:23456701",
+    "unseen": true,
+    "stratum": null
+  },
+  "e46f4d36_primary_sample_trace_s11_eval": {
+    "id": "e46f4d36402247379bdc6727fa13dc91f01fa7b4f69542b22c3072f97f11d691",
+    "function": "03254716:23456701",
+    "depth": 5,
+    "unseen": true,
+    "stratum": null,
+    "format_valid": false,
+    "correct": false,
+    "inference_tokens": 37,
+    "tokens": [
+      12,
+      11,
+      13,
+      13,
+      11,
+      12,
+      11,
+      11,
+      6,
+      11,
+      11,
+      13,
+      13,
+      11,
+      12,
+      11,
+      12,
+      6,
+      12,
+      12,
+      14,
+      14,
+      12,
+      13,
+      12,
+      13,
+      6,
+      7,
+      12,
+      14,
+      14,
+      12,
+      13,
+      12,
+      13,
+      12,
+      2
+    ],
+    "complete_trace": false,
+    "first_deviation": 1,
+    "transitions": [
+      {
+        "parsed": true,
+        "valid": false,
+        "changed": true
+      },
+      {
+        "parsed": true,
+        "valid": true,
+        "changed": true
+      },
+      {
+        "parsed": true,
+        "valid": true,
+        "changed": true
+      },
+      {
+        "parsed": false,
+        "valid": false,
+        "changed": true
+      },
+      {
+        "parsed": false,
+        "valid": false,
+        "changed": null
+      }
+    ]
+  }
+}
