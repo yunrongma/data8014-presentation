@@ -1,0 +1,25 @@
+mode,comparison,seed,left_only,right_only,both,neither,delta_pp
+sample,trace-direct minus repeat-direct,11,285,488,1348,379,-8.12
+sample,trace-direct minus repeat-direct,22,675,143,1343,339,21.28
+sample,trace-direct minus repeat-direct,33,489,202,1359,450,11.48
+sample,trace-direct minus filler-direct,11,249,526,1384,341,-11.08
+sample,trace-direct minus filler-direct,22,317,276,1701,206,1.64
+sample,trace-direct minus filler-direct,33,618,205,1230,447,16.52
+sample,trace-direct minus step-direct,11,351,463,1282,404,-4.48
+sample,trace-direct minus step-direct,22,465,181,1553,301,11.36
+sample,trace-direct minus step-direct,33,396,247,1452,405,5.96
+sample,trace-output minus trace-direct,11,867,0,1633,0,34.68
+sample,trace-output minus trace-direct,22,482,4,2014,0,19.12
+sample,trace-output minus trace-direct,33,646,9,1839,6,25.48
+compute,trace-direct minus repeat-direct,11,342,542,728,888,-8.0
+compute,trace-direct minus repeat-direct,22,665,325,864,646,13.6
+compute,trace-direct minus repeat-direct,33,412,565,661,862,-6.12
+compute,trace-direct minus filler-direct,11,360,582,710,848,-8.88
+compute,trace-direct minus filler-direct,22,691,287,838,684,16.16
+compute,trace-direct minus filler-direct,33,304,497,769,930,-7.72
+compute,trace-direct minus step-direct,11,284,585,786,845,-12.04
+compute,trace-direct minus step-direct,22,476,365,1053,606,4.44
+compute,trace-direct minus step-direct,33,280,824,793,603,-21.76
+compute,trace-output minus trace-direct,11,1409,7,1063,21,56.08
+compute,trace-output minus trace-direct,22,940,24,1505,31,36.64
+compute,trace-output minus trace-direct,33,1161,109,964,266,42.08

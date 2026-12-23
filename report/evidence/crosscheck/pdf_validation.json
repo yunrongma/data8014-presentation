@@ -1,0 +1,12 @@
+{
+  "pages": 22,
+  "main_text_pages": 9,
+  "references_pages": 1,
+  "appendix_pages": 12,
+  "result_table_files_unchanged": 12,
+  "figure_files_unchanged": 8,
+  "unresolved_references": false,
+  "overfull_boxes": false,
+  "visual_review": "All 22 pages inspected in overview sheets; final revised diagnostic/provenance pages inspected at full resolution.",
+  "pdf_sha256": "aa6ba0e23aeca4944bea858aededa23a4065ba458e7aa247f9e30da0b0649a0e"
+}

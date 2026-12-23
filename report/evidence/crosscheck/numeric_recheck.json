@@ -1,0 +1,48 @@
+{
+  "checks": [
+    {
+      "check": "base_group_means_and_sample_SDs",
+      "groups": 208
+    },
+    {
+      "check": "base_seed_paired_contrasts",
+      "groups": 130
+    },
+    {
+      "check": "mechanisms_means_and_SDs",
+      "groups": 12
+    },
+    {
+      "check": "transfer_means_and_SDs",
+      "groups": 10
+    },
+    {
+      "check": "placement_equal_cell_contrast",
+      "seeds": 3
+    },
+    {
+      "check": "masking_counts_and_means",
+      "conditions": 6,
+      "per_condition": 18750,
+      "hide_latest_correct": 13
+    },
+    {
+      "check": "dual_task_paired_counts_and_contrasts",
+      "contrasts": 8
+    },
+    {
+      "check": "all_24_base_run_results_resources_and_completion",
+      "runs": 24
+    },
+    {
+      "check": "diagnostic_denominators_and_repair_pairs",
+      "summaries": 27,
+      "eligible_combination_substitutions": 8982,
+      "eligible_combination_repairs": 7
+    },
+    {
+      "check": "included_numeric_evidence_identical_to_source"
+    }
+  ],
+  "errors": []
+}

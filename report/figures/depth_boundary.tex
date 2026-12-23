@@ -1,0 +1,15 @@
+\documentclass[tikz,border=3pt]{standalone}
+\usepackage{pgfplots,times}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.18,every axis/.append style={font=\small,tick label style={font=\small},label style={font=\small},title style={font=\small},axis line style={gray!65},grid style={gray!18},ymajorgrids=true,axis on top,legend style={font=\footnotesize,draw=none}}}
+\definecolor{ans}{HTML}{386A93}
+\definecolor{tra}{HTML}{2D7955}
+\definecolor{fil}{HTML}{9299A5}
+\definecolor{cop}{HTML}{C88A46}
+\begin{document}
+\begin{tikzpicture}\begin{axis}[width=13.8cm,height=5.0cm,xmin=4.8,xmax=8.2,ymin=-2,ymax=105,xtick={5,6,7,8},ytick={0,25,50,75,100},xlabel={Program depth (training: 1--4)},ylabel={Rate (\%)},legend style={at={(.98,.98)},anchor=north east}]
+\addplot+[ans,mark=square*,thick] coordinates {(5,45.68000000) (6,3.92000000) (7,0.16000000) (8,0.00000000)};\addlegendentry{Answer: final accuracy}
+\addplot+[tra,mark=*,thick] coordinates {(5,0.00000000) (6,0.00000000) (7,0.00000000) (8,0.00000000)};\addlegendentry{Trace: final accuracy}
+\addplot+[tra,dashed,mark=triangle*,thick] coordinates {(5,10.58666667) (6,0.00000000) (7,0.00000000) (8,0.00000000)};\addlegendentry{Trace: valid format}
+\end{axis}\end{tikzpicture}
+\end{document}

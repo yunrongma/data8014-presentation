@@ -1,0 +1,19 @@
+[
+  {
+    "base_groups": 208,
+    "passed": true
+  },
+  {
+    "mechanisms_groups": 12,
+    "passed": true
+  },
+  {
+    "transfer_groups": 10,
+    "passed": true
+  },
+  {
+    "mask_latest_correct": 13,
+    "mask_latest_total": 18750,
+    "passed": true
+  }
+]

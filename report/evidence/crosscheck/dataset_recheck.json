@@ -1,0 +1,21 @@
+{
+  "datasets": [
+    {
+      "split": "primary",
+      "files": 5,
+      "function_catalogue": true,
+      "support": true,
+      "LF_checksums": true,
+      "CRLF_checksums": true
+    },
+    {
+      "split": "secondary",
+      "files": 5,
+      "function_catalogue": true,
+      "support": true,
+      "LF_checksums": true,
+      "CRLF_checksums": true
+    }
+  ],
+  "worked_examples_match": true
+}

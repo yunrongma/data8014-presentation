@@ -1,0 +1,18 @@
+\documentclass[tikz,border=3pt]{standalone}
+\usepackage{pgfplots,times}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.18,every axis/.append style={font=\small,tick label style={font=\small},label style={font=\small},title style={font=\small},axis line style={gray!65},grid style={gray!18},ymajorgrids=true,axis on top,legend style={font=\footnotesize,draw=none}}}
+\definecolor{ans}{HTML}{386A93}
+\definecolor{tra}{HTML}{2D7955}
+\definecolor{fil}{HTML}{9299A5}
+\definecolor{cop}{HTML}{C88A46}
+\begin{document}
+\begin{tikzpicture}\begin{axis}[width=13.8cm,height=5.3cm,xmin=0,xmax=112,xtick={0,25,50,75,100},xmajorgrids=true,ymajorgrids=false,xlabel={Strict final-answer accuracy (\%)},ytick={1,2,3,4,5,6},yticklabels={Hide all digits,Latest digits only,Hide latest state,Hide previous string,Hide input,Full context},ymin=.4,ymax=6.6,xbar,bar width=10pt,nodes near coords,nodes near coords style={font=\small,/pgf/number format/fixed,/pgf/number format/precision=2},point meta=x]
+\addplot+[fill=ans,draw=ans,bar shift=0pt,nodes near coords style={text=black}] coordinates {(0.00000000,1)};
+\addplot+[fill=ans,draw=ans,bar shift=0pt,nodes near coords style={text=black}] coordinates {(34.31466667,2)};
+\addplot+[fill=ans,draw=ans,bar shift=0pt,nodes near coords style={text=black}] coordinates {(0.06933333,3)};
+\addplot+[fill=ans,draw=ans,bar shift=0pt,nodes near coords style={text=black}] coordinates {(70.64000000,4)};
+\addplot+[fill=ans,draw=ans,bar shift=0pt,nodes near coords style={text=black}] coordinates {(70.67733333,5)};
+\addplot+[fill=tra,draw=tra,bar shift=0pt,nodes near coords style={text=black}] coordinates {(100.00000000,6)};
+\end{axis}\end{tikzpicture}
+\end{document}
