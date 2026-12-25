@@ -1,42 +1,46 @@
-"""Paired, sample-matched or FLOP-matched training with resumable checkpoints."""
+"""Train a single model at fixed exposure or under a training FLOP budget."""
+
+from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import random
 import time
+from dataclasses import asdict
+from pathlib import Path
 
 import torch
 
 from .data import digest, read_rows
-from .format import CONDITIONS, ExecutionDataset, TOKENS, collate, losses, pack_examples
-from .step_aux import StepDataset, step_losses
-from .model import ModelConfig, Transformer, training_flops
+from .format import collate, CONDITIONS, ExecutionDataset, losses, pack_examples, TOKENS
+from .model import ModelConfig, training_flops, Transformer
+from .step_aux import step_losses, StepDataset
 
 
-def batch_indices(size, epochs, batch_size, data_seed=2026):
+def batch_indices(size: int, epochs: int, batch_size: int, data_seed: int = 2026):
+    """Use the same epoch permutations across conditions and model seeds."""
     for epoch in range(epochs):
         indices = list(range(size))
         random.Random(data_seed + epoch).shuffle(indices)
         for start in range(0, size, batch_size):
-            yield epoch, indices[start:start + batch_size]
+            yield epoch, indices[start : start + batch_size]
 
 
 def build_plan(dataset, epochs, batch_size, cfg, data_seed=2026, budget=None):
+    """Stop before the first batch that would exceed the budget."""
     plan = []
     spent = 0
+    expanded = isinstance(dataset, StepDataset)
+    rows = dataset.examples if expanded else dataset
     for epoch, indices in batch_indices(len(dataset), epochs, batch_size, data_seed):
-        length = max(len(dataset[i][0]) - 1 for i in indices)
-        if isinstance(dataset, StepDataset):
-            flat = dataset.expand(indices)
-            length = max(len(dataset.examples[i][0]) - 1 for i in flat)
-            cost = training_flops(cfg, len(flat), length)
-        else:
-            cost = training_flops(cfg, len(indices), length)
+        batch = dataset.expand(indices) if expanded else indices
+
+        length = max(len(rows[i][0]) - 1 for i in batch)
+        cost = training_flops(cfg, len(batch), length)
+
         if budget is not None and spent + cost > budget:
             break
         plan.append((epoch, indices, cost))
@@ -45,11 +49,13 @@ def build_plan(dataset, epochs, batch_size, cfg, data_seed=2026, budget=None):
 
 
 def answer_budget(rows, epochs, batch_size, cfg, data_seed=2026):
-    _, cost = build_plan(ExecutionDataset(rows, "answer"), epochs, batch_size, cfg, data_seed)
+    _, cost = build_plan(
+        ExecutionDataset(rows, "answer"), epochs, batch_size, cfg, data_seed
+    )
     return cost
 
 
-def choose_device(value):
+def choose_device(value: str) -> torch.device:
     if value != "auto":
         return torch.device(value)
     if torch.cuda.is_available():
@@ -59,7 +65,7 @@ def choose_device(value):
     return torch.device("cpu")
 
 
-def synchronize(device):
+def synchronize(device: torch.device) -> None:
     if device.type == "cuda":
         torch.cuda.synchronize(device)
     elif device.type == "mps":
@@ -98,15 +104,19 @@ def validation_loss(model, dataset_or_packed, batch_size, device):
         return {k: v / n for k, v in total.items()}
     dataset = dataset_or_packed
     for start in range(0, len(dataset), batch_size):
-        examples = dataset.examples[start:start + batch_size]
+        examples = dataset.examples[start : start + batch_size]
         batch = {k: v.to(device) for k, v in collate(examples).items()}
-        values = losses(model(batch["input_ids"], right_padded=True), batch["labels"], batch["roles"])
+        values = losses(
+            model(batch["input_ids"], right_padded=True),
+            batch["labels"],
+            batch["roles"],
+        )
         for key in total:
             total[key] += values[key].item() * len(examples)
     return {k: v / len(dataset) for k, v in total.items()}
 
 
-def learning_rate(step, planned_updates, base):
+def learning_rate(step: int, planned_updates: int, base: float) -> float:
     warmup = max(1, math.ceil(0.05 * planned_updates))
     if step < warmup:
         return base * (step + 1) / warmup
@@ -135,7 +145,9 @@ def train(args):
     use_graph = device.type == "cuda" and not getattr(args, "no_cuda_graph", False)
     step_aux = args.condition == "answer_step"
     if step_aux:
-        use_graph = False  # Independent rows vary with the depths of the source programs.
+        use_graph = (
+            False  # Independent rows vary with the depths of the source programs.
+        )
     if args.threads:
         torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
@@ -155,7 +167,14 @@ def train(args):
     manifest_sha = digest(Path(args.data) / "manifest.json")
     manifest = json.loads((Path(args.data) / "manifest.json").read_text())
     source_hash = hashlib.sha256()
-    for name in ("train.py", "model.py", "format.py", "ops.py", "data.py", "step_aux.py"):
+    for name in (
+        "train.py",
+        "model.py",
+        "format.py",
+        "ops.py",
+        "data.py",
+        "step_aux.py",
+    ):
         source_hash.update(name.encode())
         source_hash.update((Path(__file__).parent / name).read_bytes())
     cfg = ModelConfig(width=args.width, layers=args.layers, heads=args.heads)
@@ -163,29 +182,60 @@ def train(args):
     validation = ExecutionDataset(val_rows, args.condition)
     reference = answer_budget(rows, args.epochs, args.batch_size, cfg, args.data_seed)
     budget = (args.flop_budget or reference) if args.mode == "compute" else None
-    plan, planned_flops = build_plan(dataset, args.epochs, args.batch_size, cfg, args.data_seed, budget)
+    plan, planned_flops = build_plan(
+        dataset, args.epochs, args.batch_size, cfg, args.data_seed, budget
+    )
     if not plan:
         raise ValueError("Budget is smaller than one update")
     dtype_label = "bfloat16" if precision == "bf16" else "float32"
-    identity = {"manifest_sha256": manifest_sha, "split": manifest["split"],
-                "source_sha256": source_hash.hexdigest(), "condition": args.condition, "mode": args.mode,
-                "seed": args.seed, "data_seed": args.data_seed, "epochs": args.epochs,
-                "batch_size": args.batch_size, "learning_rate": args.lr, "weight_decay": 0.01,
-                "grad_clip": 1.0, "model_config": asdict(cfg), "budget": budget,
-                "planned_updates": len(plan), "planned_flops": planned_flops,
-                "precision": precision, "deterministic": deterministic,
-                "loss_reduction": "per-example final mean + per-example auxiliary mean"}
+    identity = {
+        "manifest_sha256": manifest_sha,
+        "split": manifest["split"],
+        "source_sha256": source_hash.hexdigest(),
+        "condition": args.condition,
+        "mode": args.mode,
+        "seed": args.seed,
+        "data_seed": args.data_seed,
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "learning_rate": args.lr,
+        "weight_decay": 0.01,
+        "grad_clip": 1.0,
+        "model_config": asdict(cfg),
+        "budget": budget,
+        "planned_updates": len(plan),
+        "planned_flops": planned_flops,
+        "precision": precision,
+        "deterministic": deterministic,
+        "loss_reduction": "per-example final mean + per-example auxiliary mean",
+    }
     if step_aux:
-        identity.update(loss_reduction="per-source final + mean independent steps per active source",
-                        validation_scope="end-to-end answer only")
+        identity.update(
+            loss_reduction="per-source final + mean independent steps per active source",
+            validation_scope="end-to-end answer only",
+        )
     model = Transformer(cfg).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01,
-                                  fused=use_fused, capturable=use_graph)
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=args.lr,
+        weight_decay=0.01,
+        fused=use_fused,
+        capturable=use_graph,
+    )
     start_step = 0
-    totals = {"flops": 0, "examples": 0, "tokens": 0, "padded_tokens": 0,
-              "target_tokens": 0, "training_seconds": 0.0, "elapsed_seconds": 0.0}
+    totals = {
+        "flops": 0,
+        "examples": 0,
+        "tokens": 0,
+        "padded_tokens": 0,
+        "target_tokens": 0,
+        "training_seconds": 0.0,
+        "elapsed_seconds": 0.0,
+    }
     if args.resume:
-        checkpoint = torch.load(output / "last.pt", map_location="cpu", weights_only=True)
+        checkpoint = torch.load(
+            output / "last.pt", map_location="cpu", weights_only=True
+        )
         if checkpoint["identity"] != identity:
             raise ValueError("Resume configuration/data differs from original run")
         model.load_state_dict(checkpoint["model"])
@@ -212,7 +262,10 @@ def train(args):
         saved_params = [p.detach().clone() for p in model.parameters()]
         saved_opt_had_state = len(optimizer.state) > 0
         saved_opt_state = {
-            p: {k: v.detach().clone() if torch.is_tensor(v) else v for k, v in st.items()}
+            p: {
+                k: v.detach().clone() if torch.is_tensor(v) else v
+                for k, v in st.items()
+            }
             for p, st in optimizer.state.items()
         }
 
@@ -224,7 +277,12 @@ def train(args):
             values["total"].backward()
             gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
-            return values["total"].detach(), values["final"].detach(), values["aux"].detach(), gn.detach()
+            return (
+                values["total"].detach(),
+                values["final"].detach(),
+                values["aux"].detach(),
+                gn.detach(),
+            )
 
         model.train()
         side = torch.cuda.Stream(device=device)
@@ -265,12 +323,21 @@ def train(args):
         opt_state = optimizer.state_dict()
         # Keep serialized param_group lr as a plain float for checkpoint portability.
         opt_state["param_groups"] = [
-            {**pg, "lr": float(pg["lr"].item()) if torch.is_tensor(pg["lr"]) else pg["lr"]}
+            {
+                **pg,
+                "lr": float(pg["lr"].item()) if torch.is_tensor(pg["lr"]) else pg["lr"],
+            }
             for pg in opt_state["param_groups"]
         ]
-        return {"model": model.state_dict(), "optimizer": opt_state,
-                "model_config": asdict(cfg), "vocabulary": list(TOKENS), "identity": identity,
-                "step": step, "totals": dict(totals)}
+        return {
+            "model": model.state_dict(),
+            "optimizer": opt_state,
+            "model_config": asdict(cfg),
+            "vocabulary": list(TOKENS),
+            "identity": identity,
+            "step": step,
+            "totals": dict(totals),
+        }
 
     write_json(output / "config.json", identity)
     last_step = start_step
@@ -293,7 +360,12 @@ def train(args):
                     torch.index_select(packed_train["roles"], 0, idx_dev, out=s_rl)
                     lr_tensor.fill_(lr)
                     graph.replay()
-                    total_t, final_t, aux_t, gn_t = bufs["total"], bufs["final"], bufs["aux"], bufs["grad_norm"]
+                    total_t, final_t, aux_t, gn_t = (
+                        bufs["total"],
+                        bufs["final"],
+                        bufs["aux"],
+                        bufs["grad_norm"],
+                    )
                     batch_padded = len(indices) * max_t
                 else:
                     idx_dev = idx_cpu.to(device)
@@ -307,41 +379,72 @@ def train(args):
                         for group in optimizer.param_groups:
                             group["lr"] = lr
                     optimizer.zero_grad(set_to_none=True)
-                    with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
+                    with torch.amp.autocast(
+                        "cuda", dtype=torch.bfloat16, enabled=use_amp
+                    ):
                         objective = step_losses if step_aux else losses
                         values = objective(model(inp, right_padded=True), lbl, rls)
                     values["total"].backward()
                     gn_t = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                     optimizer.step()
-                    total_t, final_t, aux_t = values["total"], values["final"], values["aux"]
+                    total_t, final_t, aux_t = (
+                        values["total"],
+                        values["final"],
+                        values["aux"],
+                    )
                     batch_padded = len(batch_rows) * length
                 if step_aux:
-                    totals["independent_steps"] = totals.get("independent_steps", 0) + len(batch_rows) - len(indices)
+                    totals["independent_steps"] = (
+                        totals.get("independent_steps", 0)
+                        + len(batch_rows)
+                        - len(indices)
+                    )
                 totals["flops"] += cost
                 totals["examples"] += len(indices)
-                totals["tokens"] += int(packed_train["token_counts"][idx_cpu].sum().item())
+                totals["tokens"] += int(
+                    packed_train["token_counts"][idx_cpu].sum().item()
+                )
                 totals["padded_tokens"] += batch_padded
-                totals["target_tokens"] += int(packed_train["target_counts"][idx_cpu].sum().item())
+                totals["target_tokens"] += int(
+                    packed_train["target_counts"][idx_cpu].sum().item()
+                )
                 last_step = step + 1
                 epoch_end = last_step == len(plan) or plan[last_step][0] != epoch
-                stop_next = args.max_updates is not None and last_step >= args.max_updates
-                should_log = last_step == 1 or last_step % args.log_every == 0 or stop_next
+                stop_next = (
+                    args.max_updates is not None and last_step >= args.max_updates
+                )
+                should_log = (
+                    last_step == 1 or last_step % args.log_every == 0 or stop_next
+                )
                 if should_log or epoch_end or last_step % args.save_every == 0:
                     synchronize(device)
                     totals["training_seconds"] += time.perf_counter() - segment_started
                     loss_val = float(total_t.item())
                     if not math.isfinite(loss_val):
-                        raise FloatingPointError(f"Nonfinite loss at update {last_step}")
+                        raise FloatingPointError(
+                            f"Nonfinite loss at update {last_step}"
+                        )
                     if should_log:
-                        event = {"step": last_step, "epoch": epoch + 1, "lr": lr,
-                                 "final": float(final_t.item()), "aux": float(aux_t.item()),
-                                 "total": loss_val, "grad_norm": float(gn_t.item()),
-                                 "flops": totals["flops"]}
+                        event = {
+                            "step": last_step,
+                            "epoch": epoch + 1,
+                            "lr": lr,
+                            "final": float(final_t.item()),
+                            "aux": float(aux_t.item()),
+                            "total": loss_val,
+                            "grad_norm": float(gn_t.item()),
+                            "flops": totals["flops"],
+                        }
                         log.write(json.dumps(event) + "\n")
                         log.flush()
                         print(json.dumps(event), flush=True)
                     if epoch_end and not args.skip_validation:
-                        event = {"step": last_step, "validation": validation_loss(model, packed_val, args.batch_size, device)}
+                        event = {
+                            "step": last_step,
+                            "validation": validation_loss(
+                                model, packed_val, args.batch_size, device
+                            ),
+                        }
                         log.write(json.dumps(event) + "\n")
                         log.flush()
                         print(json.dumps(event), flush=True)
@@ -358,50 +461,70 @@ def train(args):
         checkpoint = payload(last_step)
         atomic_save(checkpoint, output / "last.pt")
         atomic_save(checkpoint, output / "final.pt")
-        summary = {**identity, **totals, **model.metadata(), "updates": last_step,
-                   "status": "complete" if last_step == len(plan) else "truncated",
-                   "validation": final_val, "reference_answer_flops": reference,
-                   "budget_unspent": None if budget is None else budget - totals["flops"],
-                   "device": str(device), "torch_version": str(torch.__version__), "dtype": dtype_label,
-                   "cuda_graph": graph is not None, "fused_optimizer": use_fused,
-                   "timing_scope": "training_seconds includes index selection, forward, backward, optimizer and periodic synchronization; excludes validation/checkpointing",
-                   "peak_cuda_memory_bytes": torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None,
-                   "checkpoint_sha256": digest(output / "final.pt")}
+        summary = {
+            **identity,
+            **totals,
+            **model.metadata(),
+            "updates": last_step,
+            "status": "complete" if last_step == len(plan) else "truncated",
+            "validation": final_val,
+            "reference_answer_flops": reference,
+            "budget_unspent": None if budget is None else budget - totals["flops"],
+            "device": str(device),
+            "torch_version": str(torch.__version__),
+            "dtype": dtype_label,
+            "cuda_graph": graph is not None,
+            "fused_optimizer": use_fused,
+            "timing_scope": "training_seconds includes index selection, forward, backward, optimizer and periodic synchronization; excludes validation/checkpointing",
+            "peak_cuda_memory_bytes": (
+                torch.cuda.max_memory_allocated(device)
+                if device.type == "cuda"
+                else None
+            ),
+            "checkpoint_sha256": digest(output / "final.pt"),
+        }
         write_json(output / "run.json", summary)
         return summary
     except (Exception, KeyboardInterrupt) as exc:
         # Save only after completed updates; an interrupted update is rerun.
         # last.pt is retained rather than serializing a potentially half-updated optimizer.
-        write_json(output / "failure.json", {"error": repr(exc), "last_completed_update": last_step})
+        write_json(
+            output / "failure.json",
+            {"error": repr(exc), "last_completed_update": last_step},
+        )
         raise
 
 
-def parser():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--data", required=True)
-    p.add_argument("--output", required=True)
-    p.add_argument("--condition", choices=CONDITIONS, required=True)
-    p.add_argument("--mode", choices=("sample", "compute"), default="sample")
-    p.add_argument("--seed", type=int, choices=(11, 22, 33), default=11)
-    p.add_argument("--data-seed", type=int, default=2026)
-    p.add_argument("--epochs", type=int, default=20)
-    p.add_argument("--batch-size", type=int, default=128)
-    p.add_argument("--lr", type=float, default=3e-4)
-    p.add_argument("--width", type=int, default=256)
-    p.add_argument("--layers", type=int, default=6)
-    p.add_argument("--heads", type=int, default=4)
-    p.add_argument("--flop-budget", type=int)
-    p.add_argument("--device", default="auto")
-    p.add_argument("--precision", choices=("fp32", "tf32", "bf16"), default="fp32")
-    p.add_argument("--no-deterministic", action="store_true")
-    p.add_argument("--no-cuda-graph", action="store_true")
-    p.add_argument("--threads", type=int, default=4)
-    p.add_argument("--log-every", type=int, default=50)
-    p.add_argument("--save-every", type=int, default=500)
-    p.add_argument("--max-updates", type=int, help="Smoke test only; run is marked truncated")
-    p.add_argument("--skip-validation", action="store_true", help="Smoke test only")
-    p.add_argument("--resume", action="store_true")
-    return p
+def parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--condition", choices=CONDITIONS, required=True)
+    parser.add_argument("--mode", choices=("sample", "compute"), default="sample")
+    parser.add_argument("--seed", type=int, choices=(11, 22, 33), default=11)
+    parser.add_argument("--data-seed", type=int, default=2026)
+    parser.add_argument("--epochs", type=int, default=20)
+    parser.add_argument("--batch-size", type=int, default=128)
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--width", type=int, default=256)
+    parser.add_argument("--layers", type=int, default=6)
+    parser.add_argument("--heads", type=int, default=4)
+    parser.add_argument("--flop-budget", type=int)
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--precision", choices=("fp32", "tf32", "bf16"), default="fp32")
+    parser.add_argument("--no-deterministic", action="store_true")
+    parser.add_argument("--no-cuda-graph", action="store_true")
+    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--log-every", type=int, default=50)
+    parser.add_argument("--save-every", type=int, default=500)
+    parser.add_argument(
+        "--max-updates", type=int, help="Smoke test only; run is marked truncated"
+    )
+    parser.add_argument(
+        "--skip-validation", action="store_true", help="Smoke test only"
+    )
+    parser.add_argument("--resume", action="store_true")
+    return parser
 
 
 if __name__ == "__main__":

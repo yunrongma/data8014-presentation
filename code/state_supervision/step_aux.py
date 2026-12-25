@@ -1,11 +1,16 @@
-"""Independent operation examples paired with the same end-to-end Answer batch."""
+"""Pair each direct answer with independent nonfinal transitions."""
+
+from __future__ import annotations
+
 import torch.nn.functional as F
 
-from .format import ExecutionDataset, prompt, encode_state, ANSWER, EOS
+from .format import ANSWER, encode_state, EOS, ExecutionDataset, prompt
 from .ops import execute
 
 
 class StepDataset(ExecutionDataset):
+    """Keep the answer and its nonfinal one-step examples in the same batch."""
+
     def __init__(self, rows):
         super().__init__(rows, "answer_step")
         self.groups = []
@@ -30,6 +35,7 @@ class StepDataset(ExecutionDataset):
 
 
 def step_losses(logits, labels, roles):
+    """Give each source with at least one nonfinal step equal auxiliary weight."""
     ce = F.cross_entropy(logits.float().transpose(1, 2), labels, reduction="none")
     per_row = (ce * roles.ne(0)).sum(1) / roles.ne(0).sum(1).clamp_min(1)
     main = roles.eq(2).any(1).float()
@@ -38,4 +44,3 @@ def step_losses(logits, labels, roles):
     final = (per_row * main).sum() / main.sum().clamp_min(1)
     aux = (per_row * weight).sum() / weight.sum().clamp_min(1)
     return {"final": final, "aux": aux, "total": final + aux}
-

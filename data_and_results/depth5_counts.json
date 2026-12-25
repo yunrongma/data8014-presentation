@@ -1,0 +1,15 @@
+{
+  "split": "primary",
+  "mode": "sample",
+  "condition": "trace",
+  "depth": 5,
+  "seeds": [
+    11,
+    22,
+    33
+  ],
+  "total": 3750,
+  "first_error_at_step_one": 3421,
+  "ended_at_37_tokens": 3304,
+  "source": "Group meeting, slide 11. Aggregate counts only."
+}

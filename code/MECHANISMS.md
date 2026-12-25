@@ -1,49 +1,38 @@
-# 中间状态的监督方式与推理依赖
+# State placement and single-step supervision
 
-沿用主划分、冻结清单、4,738,816 参数模型和配对种子 11、22、33。原始实验保存在 runs/formal，新训练只写入 runs/mechanisms。报告引用已有的主划分模型，未将相同的 Answer 预算重复计为独立证据。
+Run these commands from `code/` after the primary split and base checkpoints
+are available. The last command also reads the base evaluation records.
 
-## 复现
-
-在项目根目录使用项目虚拟环境，按顺序运行。需要先有原实验的完整主划分模型及评估文件。训练程序按种子依次执行 6 组，已完成的任务会跳过，未完成的任务从 last.pt 继续。若首个检查点尚未写出就中断，可保留失败目录并将其改名后重试。
-
-```powershell
-.venv/Scripts/python.exe -m unittest discover -s tests -v
-.venv/Scripts/python.exe -m state_supervision.mechanism_suite --device cuda:0
-.venv/Scripts/python.exe -m state_supervision.masking --device cuda:0
-.venv/Scripts/python.exe -m state_supervision.mechanism_report
+```bash
+python3 run.py mechanism_suite --device cuda:0
+python3 run.py masking --device cuda:0
+python3 run.py mechanism_report
 ```
 
-新版本的训练源文件摘要与原版本不同。旧模型仍可用于评估和遮蔽，旧版未完成训练要用原版本的训练代码恢复。程序核对数据和模型摘要，在新的训练组内要求源码摘要一致。
+The four layouts use the same target length as Trace. Each missing state
+uses eight filler tokens and the usual separator. At depth four the layouts
+write the following states.
 
-## 单步辅助监督
+| Layout | Positions |
+| --- | --- |
+| Early | 1 |
+| Middle | 2 |
+| Late | 3 |
+| Outer | 1 and 3 |
 
-每个批次仍以 128 条原程序为单位，使用与 Answer 一样的顺序、优化器、学习率和裁剪。深度 k 的程序产生一个完整的 Answer 任务，另产生 k−1 个互相独立的单步任务。第 t 个单步任务以真实的上一状态和第 t 个操作为输入，目标为真实的下一状态。每条序列独立前向，没有跨序列注意力。先对每个目标内的 token 取平均，再对同一原程序的单步任务取平均，最后只在有辅助任务的原程序中取平均，与完整 Answer 的批均损失等权相加。深度一没有辅助项。验证损失只看完整 Answer。测试不提供中间状态或外部执行器。
+All four layouts write only the first state at depths two and three.
+One-step programs have no intermediate state. The placement comparison
+uses the 508, 234 and 508 four-step questions in the three pair locations.
+The aligned comparison gives each location equal weight. Whole-set scores
+weight locations by question count.
 
-- 等样本组每轮呈现 50,000 个完整程序及 75,000 个额外单步任务。20 轮共 100 万个最终状态和 150 万个中间状态，与相同轮数的 Trace 对齐。独立单步使用标准答案标记和 EOS，每条有 10 个目标 token，Trace 每步有 8 个数字和 1 个分隔符。两种方法的 token 数和上下文不同。
-- 等算力组按相同的 720.192 T 解析 FLOPs 上限，在下一个批次超预算前停止。按展开后的实际行数和批内最大长度计入填充，学习率按计划更新次数缩放。两组不会同时匹配训练 FLOPs 和呈现次数。
-- Answer + Step 的独立行数随批次变化，使用 eager 训练。其余新增训练沿用 CUDA Graph。FP32 和原项目的 warn_only=True 保持一致，注意力反向可能非确定。并行运行推理时训练用时受 GPU 竞争影响，勿用于速度排名。
+Answer + Step pairs the direct target with one independent sequence per
+nonfinal transition. For each source program the loss averages the step
+targets first. A one-step program contributes only to the direct term.
+The four layouts use equal exposure. Answer + Step uses both budgets.
+Together these conditions require 18 additional training runs.
 
-## 部分轨迹
-
-所有空缺位置都输出 8 个 Filler 和一个状态分隔符，保留损失。与 Trace 的输出长度、训练顺序、计算量一致。为了只改变四步任务的状态布局，新增四个条件在两步和三步程序都仅保留 s1，一步没有中间状态。四步程序分别保留 s1、s2、s3 或 s1 与 s3。测试要求指定的占位位置和状态位置满足输出语法，主指标为严格最终答案准确率。对五至八步外推，Middle 取下整的 k/2，Late 取 k−1，Outer 取首尾两个非末步。
-
-四步未见函数子集按禁用相邻对出现的位置切分。若第 j 和 j+1 个操作构成禁用对，则 s_j 为两者之间的状态。对每列的相同测试题比较三种单状态模型。主对比取 3 个对齐单元格的等权均值，减去其他 6 个单元格的等权均值。这样每种训练方式与每种位置在差值两侧权重相同。每个种子分别计算。位置间题目、函数分布和难度不同，汇总差异仍可能包含位置与题目难度的交互。三步程序只用于辅助观察。完整 Trace 在三步也提供 s2，不能把它与 Outer 的差异全部归于四步多了一个状态。
-
-## 遮蔽
-
-使用原 Primary 等样本 Trace 的 3 个最终检查点。在全部 2,500 条未见函数题目上，逐一提供每个非末步的真实前缀，再对剩余输出进行自由贪心解码。每种条件每个模型有 6,250 个前缀，三步每题两个，四步每题三个。统计单位为前缀，同题多个前缀不独立。
-
-每层从头重算注意力，全程禁止读取指定数字的键，保留 RoPE 坐标、分隔符、操作程序和所有后续新生成的数字。显式位置编号避免遮蔽时压缩序列。对照组也走同一推理路径。后续不再提供真实状态。原始输出记录至固定上限，提前 EOS 按严格规则判错。
-
-- visible 保留全部信息。
-- hide_input 遮住原始输入。
-- latest_only 只保留最新状态的数字，隐藏原输入和更早的状态数字。
-- hide_latest 隐藏最新状态的数字。
-- hide_previous 隐藏最新状态之前的一个八位串。第一步时这个串就是输入，第二步起才是历史中间状态。
-- no_digits 隐藏前缀中的全部状态和输入数字。
-
-遮蔽改变模型见过的输入分布。此实验测量已训练模型对可用信息的敏感性，无法直接识别训练收益的唯一原因或内部回路。
-
-## 输出
-
-results/mechanisms 中的 runs.csv 和 means.csv 分别为各运行记录和种子均值。unseen、d3、d4、pair1 至 pair3 都针对组合测试中的未见函数。valid 为其中的格式有效率，answer_tail 仅核对末尾的完整答案块。depth 单独表示五至八步测试。paired.csv 和 alignment.csv 中的差值单位为百分点，其他准确率保留为 0 到 1 的比例。masks.csv 包含严格答案正确率、格式有效率和整段续写正确率。各位置计数与逐条输出见 runs/mechanisms/masking。
+The masking tests use the three original primary Trace models at equal
+exposure. They keep rotary positions fixed and remove selected digit keys.
+The previous string is the input at the first boundary. Each model has
+2,500 such boundaries among the 6,250 tested.

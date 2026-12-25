@@ -1,7 +1,9 @@
-"""Small pre-LN decoder-only Transformer, RoPE, four heads, no pretraining."""
+"""Decoder-only Transformer with rotary position embeddings and tied weights."""
 
-from dataclasses import asdict, dataclass
+from __future__ import annotations
+
 import math
+from dataclasses import asdict, dataclass
 
 import torch
 from torch import nn
@@ -29,18 +31,28 @@ class Attention(nn.Module):
             raise ValueError("width/heads must be an even integer")
         self.qkv = nn.Linear(cfg.width, 3 * cfg.width, bias=False)
         self.out = nn.Linear(cfg.width, cfg.width, bias=False)
-        inv_freq = 1.0 / (10000 ** (torch.arange(0, self.head_dim, 2).float() / self.head_dim))
+        inv_freq = 1.0 / (
+            10000 ** (torch.arange(0, self.head_dim, 2).float() / self.head_dim)
+        )
         self.register_buffer("inv_freq", inv_freq, persistent=False)
 
     def rotate(self, x, positions):
-        angles = positions.float()[:, None, :, None] * self.inv_freq[None, None, None, :]
+        angles = (
+            positions.float()[:, None, :, None] * self.inv_freq[None, None, None, :]
+        )
         cosine, sine = angles.cos().to(x.dtype), angles.sin().to(x.dtype)
         even, odd = x[..., 0::2], x[..., 1::2]
-        return torch.stack((even * cosine - odd * sine, even * sine + odd * cosine), dim=-1).flatten(-2)
+        return torch.stack(
+            (even * cosine - odd * sine, even * sine + odd * cosine), dim=-1
+        ).flatten(-2)
 
     def forward(self, x, mask, positions):
         b, t, c = x.shape
-        qkv = self.qkv(x).reshape(b, t, 3, self.heads, self.head_dim).permute(2, 0, 3, 1, 4)
+        qkv = (
+            self.qkv(x)
+            .reshape(b, t, 3, self.heads, self.head_dim)
+            .permute(2, 0, 3, 1, 4)
+        )
         q, k, v = qkv.unbind(0)
         q, k = self.rotate(q, positions), self.rotate(k, positions)
         causal = torch.ones((t, t), device=x.device, dtype=torch.bool).tril()
@@ -49,7 +61,9 @@ class Attention(nn.Module):
         # avoids NaNs on attention backends without empty-row handling.
         eye = torch.eye(t, device=x.device, dtype=torch.bool)[None, None]
         allowed = allowed | (eye & ~mask[:, None, :, None])
-        attended = F.scaled_dot_product_attention(q, k, v, attn_mask=allowed, dropout_p=0.0)
+        attended = F.scaled_dot_product_attention(
+            q, k, v, attn_mask=allowed, dropout_p=0.0
+        )
         return self.out(attended.transpose(1, 2).reshape(b, t, c))
 
 
@@ -59,8 +73,11 @@ class Block(nn.Module):
         self.norm1 = nn.LayerNorm(cfg.width)
         self.attn = Attention(cfg)
         self.norm2 = nn.LayerNorm(cfg.width)
-        self.ff = nn.Sequential(nn.Linear(cfg.width, cfg.ff_multiplier * cfg.width), nn.GELU(),
-                                nn.Linear(cfg.ff_multiplier * cfg.width, cfg.width))
+        self.ff = nn.Sequential(
+            nn.Linear(cfg.width, cfg.ff_multiplier * cfg.width),
+            nn.GELU(),
+            nn.Linear(cfg.ff_multiplier * cfg.width, cfg.width),
+        )
 
     def forward(self, x, mask, positions):
         x = x + self.attn(self.norm1(x), mask, positions)
@@ -72,13 +89,19 @@ class Transformer(nn.Module):
         super().__init__()
         self.config = cfg or ModelConfig()
         self.embedding = nn.Embedding(self.config.vocab_size, self.config.width)
-        self.blocks = nn.ModuleList(Block(self.config) for _ in range(self.config.layers))
+        self.blocks = nn.ModuleList(
+            Block(self.config) for _ in range(self.config.layers)
+        )
         self.norm = nn.LayerNorm(self.config.width)
         head_dim = self.config.width // self.config.heads
         inv_freq = 1.0 / (10000 ** (torch.arange(0, head_dim, 2).float() / head_dim))
         angles = torch.arange(self.config.context).float()[:, None] * inv_freq[None, :]
-        self.register_buffer("cos_cached", angles.cos()[None, None, :, :], persistent=False)
-        self.register_buffer("sin_cached", angles.sin()[None, None, :, :], persistent=False)
+        self.register_buffer(
+            "cos_cached", angles.cos()[None, None, :, :], persistent=False
+        )
+        self.register_buffer(
+            "sin_cached", angles.sin()[None, None, :, :], persistent=False
+        )
         self.apply(self._initialize)
 
     @staticmethod
@@ -102,13 +125,23 @@ class Transformer(nn.Module):
             for block in self.blocks:
                 h = block.norm1(x)
                 attn = block.attn
-                qkv = attn.qkv(h).reshape(b, t, 3, attn.heads, attn.head_dim).permute(2, 0, 3, 1, 4)
+                qkv = (
+                    attn.qkv(h)
+                    .reshape(b, t, 3, attn.heads, attn.head_dim)
+                    .permute(2, 0, 3, 1, 4)
+                )
                 q, k, v = qkv.unbind(0)
                 qe, qo = q[..., 0::2], q[..., 1::2]
                 ke, ko = k[..., 0::2], k[..., 1::2]
-                q = torch.stack((qe * cos - qo * sin, qe * sin + qo * cos), dim=-1).flatten(-2)
-                k = torch.stack((ke * cos - ko * sin, ke * sin + ko * cos), dim=-1).flatten(-2)
-                attended = F.scaled_dot_product_attention(q, k, v, is_causal=True, dropout_p=0.0)
+                q = torch.stack(
+                    (qe * cos - qo * sin, qe * sin + qo * cos), dim=-1
+                ).flatten(-2)
+                k = torch.stack(
+                    (ke * cos - ko * sin, ke * sin + ko * cos), dim=-1
+                ).flatten(-2)
+                attended = F.scaled_dot_product_attention(
+                    q, k, v, is_causal=True, dropout_p=0.0
+                )
                 x = x + attn.out(attended.transpose(1, 2).reshape(b, t, -1))
                 x = x + block.ff(block.norm2(x))
             return F.linear(self.norm(x), self.embedding.weight)
@@ -120,17 +153,20 @@ class Transformer(nn.Module):
         return F.linear(self.norm(x), self.embedding.weight)
 
     def metadata(self):
-        return {"config": asdict(self.config), "parameters": sum(p.numel() for p in self.parameters())}
+        return {
+            "config": asdict(self.config),
+            "parameters": sum(p.numel() for p in self.parameters()),
+        }
 
 
-def training_flops(cfg, batch, length):
-    """Fixed dense analytic estimate, counting multiply-add as two FLOPs.
+def training_flops(cfg: ModelConfig, batch: int, length: int) -> int:
+    """Estimate forward and backward FLOPs at the padded sequence length.
 
-    Forward per block: 4 attention projections + two FF projections and QK/AV.
-    Backward is estimated as 2x forward. Includes padding and vocabulary head;
-    excludes softmax, norms, activations, optimizer, and data transfer. This is
-    an accounting convention, not a hardware FLOP measurement.
+    Each multiply-add counts twice. The forward pass includes the attention
+    and feed-forward matrices and the output projection. We charge two more
+    forward passes for backpropagation.
     """
+
     d, t, b = cfg.width, length, batch
     projections = (8 + 4 * cfg.ff_multiplier) * b * t * d * d
     attention = 4 * b * t * t * d
@@ -140,7 +176,7 @@ def training_flops(cfg, batch, length):
 
 @torch.no_grad()
 def generate(model, prefixes, limits, device="cpu"):
-    """Batched, unconstrained greedy decoding; limits apply to NEW tokens."""
+    """Decode greedily with a separate limit on new tokens for each prompt."""
     if not prefixes:
         return []
     if len(prefixes) != len(limits) or any(n < 1 for n in limits):
@@ -152,8 +188,8 @@ def generate(model, prefixes, limits, device="cpu"):
     tokens = torch.full((len(prefixes), width), PAD, dtype=torch.long, device=device)
     mask = torch.zeros_like(tokens, dtype=torch.bool)
     for i, prefix in enumerate(prefixes):
-        tokens[i, -len(prefix):] = torch.tensor(prefix, device=device)
-        mask[i, -len(prefix):] = True
+        tokens[i, -len(prefix) :] = torch.tensor(prefix, device=device)
+        mask[i, -len(prefix) :] = True
     outputs = [[] for _ in prefixes]
     active = [True] * len(prefixes)
     for step in range(max(limits)):
@@ -171,5 +207,8 @@ def generate(model, prefixes, limits, device="cpu"):
         if not any(active):
             break
         tokens = torch.cat((tokens, nxt[:, None]), dim=1)
-        mask = torch.cat((mask, torch.tensor(append_mask, device=device, dtype=torch.bool)[:, None]), dim=1)
+        mask = torch.cat(
+            (mask, torch.tensor(append_mask, device=device, dtype=torch.bool)[:, None]),
+            dim=1,
+        )
     return outputs

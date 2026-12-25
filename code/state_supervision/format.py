@@ -1,12 +1,27 @@
-"""One vocabulary and strict output grammar across all training conditions."""
+"""Prompt and target tokens for direct answers and intermediate states."""
+
+from __future__ import annotations
 
 import torch
 from torch.utils.data import Dataset
 
-from .ops import OPS, execute
+from .ops import execute, OPS
 
-TOKENS = ("<pad>", "<bos>", "<eos>", "<input>", "<program>", "<execute>",
-          "<state>", "<answer>", "<filler>") + tuple(map(str, range(8))) + OPS
+TOKENS = (
+    (
+        "<pad>",
+        "<bos>",
+        "<eos>",
+        "<input>",
+        "<program>",
+        "<execute>",
+        "<state>",
+        "<answer>",
+        "<filler>",
+    )
+    + tuple(map(str, range(8)))
+    + OPS
+)
 VOCAB = {token: i for i, token in enumerate(TOKENS)}
 PAD, BOS, EOS, INPUT, PROGRAM, EXECUTE, STATE, ANSWER, FILLER = range(9)
 DIGITS = tuple(VOCAB[str(v)] for v in range(8))
@@ -14,27 +29,38 @@ PARTIAL = ("early", "middle", "late", "outer")
 CONDITIONS = ("answer", "trace", "filler", "copy", "answer_step") + PARTIAL
 
 
-def state_slots(depth, condition):
-    """One-based slots. Keep depths 1-3 identical in the position contrast."""
+def state_slots(depth: int, condition: str) -> set[int]:
+    """Return one-based state positions. All four layouts agree below depth four."""
     if condition == "trace":
         return set(range(1, depth))
     if condition not in PARTIAL or depth < 2:
         return set()
     if depth < 4:
         return {1}
-    return {"early": {1}, "middle": {depth // 2}, "late": {depth - 1},
-            "outer": {1, depth - 1}}[condition]
+    return {
+        "early": {1},
+        "middle": {depth // 2},
+        "late": {depth - 1},
+        "outer": {1, depth - 1},
+    }[condition]
 
 
 def encode_state(state):
     return [DIGITS[v] for v in state]
 
 
-def prompt(row):
-    return [BOS, INPUT] + encode_state(row["x"]) + [PROGRAM] + [VOCAB[o] for o in row["program"]] + [EXECUTE]
+def prompt(row: dict) -> list[int]:
+    return (
+        [BOS, INPUT]
+        + encode_state(row["x"])
+        + [PROGRAM]
+        + [VOCAB[o] for o in row["program"]]
+        + [EXECUTE]
+    )
 
 
-def target(row, condition):
+def target(row: dict, condition: str) -> tuple[list[int], list[int]]:
+    """Return target tokens and loss roles (1 for intermediate, 2 for final)."""
     if condition not in CONDITIONS:
         raise ValueError(condition)
     states = execute(row["x"], row["program"])
@@ -42,22 +68,27 @@ def target(row, condition):
     if condition not in ("answer", "answer_step"):
         slots = state_slots(len(row["program"]), condition)
         for t, state in enumerate(states[1:-1], 1):
-            symbols = ([FILLER] * 8 if t not in slots and condition != "copy" else
-                       encode_state(row["x"] if condition == "copy" else state))
+            if condition == "copy":
+                symbols = encode_state(row["x"])
+            elif t in slots:
+                symbols = encode_state(state)
+            else:
+                symbols = [FILLER] * 8
+
             aux.extend(symbols + [STATE])
     final = [ANSWER] + encode_state(states[-1]) + [EOS]
     return aux + final, [1] * len(aux) + [2] * len(final)
 
 
-def output_limit(depth, condition):
+def output_limit(depth: int, condition: str) -> int:
     return 10 if condition in ("answer", "answer_step") else 9 * depth + 1
 
 
-def parse_output(tokens, row, condition):
-    """EOS must occur at exactly the prescribed location. Padding is not output."""
+def parse_output(tokens, row: dict, condition: str) -> dict | None:
+    """Return the decoded states and answer if the output follows the grammar."""
     tokens = list(tokens)
     if EOS in tokens:
-        tokens = tokens[:tokens.index(EOS) + 1]
+        tokens = tokens[: tokens.index(EOS) + 1]
     depth = len(row["program"])
     if len(tokens) != output_limit(depth, condition):
         return None
@@ -66,7 +97,7 @@ def parse_output(tokens, row, condition):
     if condition not in ("answer", "answer_step"):
         slots = state_slots(depth, condition)
         for t in range(1, depth):
-            symbols = tokens[offset:offset + 8]
+            symbols = tokens[offset : offset + 8]
             if tokens[offset + 8] != STATE:
                 return None
             if t not in slots and condition != "copy":
@@ -79,7 +110,7 @@ def parse_output(tokens, row, condition):
             offset += 9
     if tokens[offset] != ANSWER or tokens[-1] != EOS:
         return None
-    symbols = tokens[offset + 1:offset + 9]
+    symbols = tokens[offset + 1 : offset + 9]
     if any(v not in DIGITS for v in symbols):
         return None
     return {"states": aux_states, "answer": tuple(DIGITS.index(v) for v in symbols)}
@@ -115,14 +146,16 @@ def collate(examples):
         labels[i][:n] = tokens[1:]
         roles[i][:n] = groups[1:]
         mask[i][:n] = [True] * n
-    return {"input_ids": torch.tensor(inputs, dtype=torch.long),
-            "attention_mask": torch.tensor(mask, dtype=torch.bool),
-            "labels": torch.tensor(labels, dtype=torch.long),
-            "roles": torch.tensor(roles, dtype=torch.long)}
+    return {
+        "input_ids": torch.tensor(inputs, dtype=torch.long),
+        "attention_mask": torch.tensor(mask, dtype=torch.bool),
+        "labels": torch.tensor(labels, dtype=torch.long),
+        "roles": torch.tensor(roles, dtype=torch.long),
+    }
 
 
 def pack_examples(examples, device):
-    """Pre-pack an entire split once to avoid per-step collation and H2D stalls."""
+    """Pad once per split and keep the sequence lengths on the CPU."""
     batch = collate(examples)
     lengths = batch["attention_mask"].sum(dim=1)
     target_counts = (batch["roles"] != 0).sum(dim=1)
@@ -136,12 +169,14 @@ def pack_examples(examples, device):
     }
 
 
-def losses(logits, labels, roles):
-    token_loss = torch.nn.functional.cross_entropy(logits.float().transpose(1, 2), labels, reduction="none")
+def losses(logits: torch.Tensor, labels: torch.Tensor, roles: torch.Tensor) -> dict:
+    """Average each loss over examples that contain the corresponding target."""
+    token_loss = torch.nn.functional.cross_entropy(
+        logits.float().transpose(1, 2), labels, reduction="none"
+    )
     result = {}
-    # Separate per-example means prevent deep examples from receiving greater
-    # final/auxiliary weight merely because their traces contain more symbols.
-    # Branchless weighting avoids GPU->CPU syncs and stays CUDA-Graph safe.
+    # A one-step program contributes only to the final loss.
+
     for name, role in (("final", 2), ("aux", 1)):
         mask = (roles == role).to(token_loss.dtype)
         counts = mask.sum(1)

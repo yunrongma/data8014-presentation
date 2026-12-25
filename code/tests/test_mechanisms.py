@@ -1,14 +1,30 @@
+"""Tests for state placement, independent steps and attention masks."""
+
+from __future__ import annotations
+
 import unittest
+
 import torch
 
-from state_supervision.format import (FILLER, STATE, ExecutionDataset, collate,
-    state_slots, target, parse_output, output_limit, prompt, pack_examples, PARTIAL)
-from state_supervision.masking import MODES, hidden_indices, last_logits, decode
-from state_supervision.model import Transformer, ModelConfig, training_flops, generate
-from state_supervision.step_aux import StepDataset, step_losses
-from state_supervision.ops import execute
-from state_supervision.train import build_plan
+from state_supervision.format import (
+    collate,
+    ExecutionDataset,
+    FILLER,
+    output_limit,
+    pack_examples,
+    parse_output,
+    PARTIAL,
+    prompt,
+    STATE,
+    state_slots,
+    target,
+)
+from state_supervision.masking import decode, hidden_indices, last_logits, MODES
 from state_supervision.mechanism_suite import specs
+from state_supervision.model import generate, ModelConfig, training_flops, Transformer
+from state_supervision.ops import execute
+from state_supervision.step_aux import step_losses, StepDataset
+from state_supervision.train import build_plan
 
 
 def example(k):
@@ -29,14 +45,16 @@ class MechanismTests(unittest.TestCase):
                 states = [execute(row["x"], row["program"])[i] for i in sorted(slots)]
                 self.assertEqual(parse_output(out, row, mode)["states"], states)
                 for step in range(1, k):
-                    idx = (step-1)*9
+                    idx = (step - 1) * 9
                     wrong = out.copy()
                     wrong[idx] = FILLER if step in slots else 9
                     self.assertIsNone(parse_output(wrong, row, mode))
-                    self.assertEqual(out[idx+8], STATE)
+                    self.assertEqual(out[idx + 8], STATE)
             if k < 4:
                 self.assertTrue(all(t == targets[0] for t in targets))
-        self.assertEqual([state_slots(4, mode) for mode in PARTIAL], [{1}, {2}, {3}, {1, 3}])
+        self.assertEqual(
+            [state_slots(4, mode) for mode in PARTIAL], [{1}, {2}, {3}, {1, 3}]
+        )
 
     def test_independent_rows_and_weights(self):
         rows = [example(k) for k in (1, 2, 3, 4)]
@@ -48,19 +66,30 @@ class MechanismTests(unittest.TestCase):
             states = execute(r["x"], r["program"])
             for j, a in enumerate(group[1:]):
                 single = dict(x=states[j], program=[r["program"][j]])
-                self.assertEqual(data.examples[a][0], prompt(single) + target(single, "answer")[0])
+                self.assertEqual(
+                    data.examples[a][0], prompt(single) + target(single, "answer")[0]
+                )
         packed = pack_examples(data.examples, "cpu")
         self.assertEqual(packed["target_counts"].tolist(), [10] * 10)
         batch = collate(data.examples)
         z = torch.randn(*batch["labels"].shape, 23, requires_grad=True)
         got = step_losses(z, batch["labels"], batch["roles"])
-        row_loss = torch.stack([torch.nn.functional.cross_entropy(
-            pred[mask != 0], y[mask != 0]) for pred, y, mask in zip(z, batch["labels"], batch["roles"])])
-        ref = row_loss[:4].mean() + torch.stack([row_loss[g[1:]].mean() for g in data.groups[1:]]).mean()
+        row_loss = torch.stack(
+            [
+                torch.nn.functional.cross_entropy(pred[mask != 0], y[mask != 0])
+                for pred, y, mask in zip(z, batch["labels"], batch["roles"])
+            ]
+        )
+        ref = (
+            row_loss[:4].mean()
+            + torch.stack([row_loss[g[1:]].mean() for g in data.groups[1:]]).mean()
+        )
         torch.testing.assert_close(ref, got["total"])
         got["total"].backward()
         self.assertTrue(torch.isfinite(z.grad).all())
-        self.assertEqual(step_losses(z[:1], batch["labels"][:1], batch["roles"][:1])["aux"], 0)
+        self.assertEqual(
+            step_losses(z[:1], batch["labels"][:1], batch["roles"][:1])["aux"], 0
+        )
         self.assertEqual(output_limit(4, "answer_step"), 10)
 
     def test_budget(self):
@@ -81,7 +110,7 @@ class MechanismTests(unittest.TestCase):
         torch.testing.assert_close(last_logits(model, ids, keys), model(ids)[:, -1])
         out = decode(model, [p], [], 10, "cpu")[0]
         normal = generate(model, [p], [10])[0]
-        self.assertEqual(normal, out[:len(normal)])
+        self.assertEqual(normal, out[: len(normal)])
         self.assertEqual(hidden_indices(4, 3, "hide_latest"), list(range(34, 42)))
         self.assertEqual(hidden_indices(4, 3, "hide_previous"), list(range(25, 33)))
         for mode in MODES[1:]:
@@ -91,5 +120,6 @@ class MechanismTests(unittest.TestCase):
             mask[:, hidden] = False
             changed = ids.clone()
             changed[:, hidden] = 1
-            torch.testing.assert_close(last_logits(model, ids, mask), last_logits(model, changed, mask))
-
+            torch.testing.assert_close(
+                last_logits(model, ids, mask), last_logits(model, changed, mask)
+            )
